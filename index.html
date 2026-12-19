@@ -1,0 +1,1334 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Dành cho Khôi ♥</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Charmonman:wght@400;700&family=Corinthia:wght@400;700&family=Dancing+Script:wght@400;600&display=swap" rel="stylesheet" />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #040407;
+    overflow: hidden;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    cursor: default;
+  }
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+  }
+  canvas.ready { cursor: pointer; }
+  /* Ép trình duyệt tải sẵn font viết tay cho canvas */
+  .font-preload {
+    position: fixed;
+    left: -9999px;
+    top: -9999px;
+    opacity: 0;
+    pointer-events: none;
+    font-family: "Corinthia", "Charmonman", "Dancing Script", cursive;
+    font-weight: 400;
+    font-size: 48px;
+  }
+  .replay-btn {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    z-index: 10;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 224, 172, 0.25);
+    background: rgba(14, 11, 10, 0.65);
+    color: rgba(255, 236, 200, 0.85);
+    font: 500 12px/1 "Cascadia Mono", "SF Mono", "Consolas", monospace;
+    backdrop-filter: blur(6px);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.4s ease, background 0.2s ease, border-color 0.2s ease;
+  }
+  .replay-btn.show {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .replay-btn:hover {
+    background: rgba(235, 190, 110, 0.22);
+    border-color: rgba(255, 224, 160, 0.58);
+    color: #fff;
+  }
+</style>
+</head>
+<body>
+<div class="font-preload" aria-hidden="true">Chị thích em Khôiiii</div>
+<canvas id="scene"></canvas>
+<button class="replay-btn" id="replayBtn" title="Phát lại từ đầu">↻ Xem lại</button>
+
+<script>
+(() => {
+  const canvas = document.getElementById("scene");
+  const ctx = canvas.getContext("2d");
+  const replayBtn = document.getElementById("replayBtn");
+
+  // Buffer bloom nhỏ để tạo ánh sáng phosphor mượt trên cả điện thoại
+  const bloomCanvas = document.createElement("canvas");
+  const bCtx = bloomCanvas.getContext("2d");
+
+  const MESSAGE = "Chị thích em Khôiiii";
+  const MESSAGE_PREFIX = "Chị thích em Khôii";
+  const MESSAGE_CHARS = Array.from(MESSAGE);
+  const PROMPT_TEXT = "[ nhấp vào màn hình ]";
+  const SCRIPT_FONT_STACK = '"Corinthia", "Charmonman", "Dancing Script", "Snell Roundhand", "Apple Chancery", cursive';
+
+  if (document.fonts && document.fonts.load) {
+    document.fonts.load('400 72px "Corinthia"', MESSAGE).catch(() => {});
+    document.fonts.load('400 56px "Charmonman"', MESSAGE).catch(() => {});
+  }
+
+  // Lưới ASCII chuẩn tỉ lệ khung hình terminal
+  const COLS = 96;
+  const ROWS = 48;
+  const CHAR_ASPECT = 0.58;
+  const GRID_ASPECT = (COLS * CHAR_ASPECT) / ROWS;
+
+  const PAPER_RAMP = " .,:;-~=+*#%&@";
+  const LILY_RAMP = " .,:;-~=+/\\*%#@";
+  const LEAF_RAMP = " .,:;-~=+/\\|%#";
+
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = (e0, e1, x) => {
+    const t = clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const easeOutCubic = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+  const easeInOutCubic = (x) => {
+    const t = clamp(x, 0, 1);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  };
+  const easeOutBack = (x) => {
+    const t = clamp(x, 0, 1);
+    const c1 = 1.65, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  };
+
+  function hash2(x, y) {
+    const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+    return s - Math.floor(s);
+  }
+  function vnoise(x, y) {
+    const ix = Math.floor(x), iy = Math.floor(y);
+    const fx = x - ix, fy = y - iy;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+    const a = hash2(ix, iy), b = hash2(ix + 1, iy);
+    const c = hash2(ix, iy + 1), d = hash2(ix + 1, iy + 1);
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+  }
+
+  function makeGrid() {
+    const arr = new Array(COLS * ROWS);
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const u = ((c / (COLS - 1)) * 2 - 1) * GRID_ASPECT;
+        const v = (r / (ROWS - 1)) * 2 - 1;
+        arr[r * COLS + c] = {
+          type: "empty",
+          shade: 0,
+          rim: 0,
+          ch: " ",
+          r: 0, g: 0, b: 0,
+          u, v,
+          col: c, row: r,
+          rDist: Math.hypot(u / 0.94, v / 0.90),
+          seed: hash2(c * 1.13 + 3.1, r * 1.71 + 7.4)
+        };
+      }
+    }
+    return arr;
+  }
+
+  const letterGrid = makeGrid();
+  const lilyGrid = makeGrid();
+
+  // =========================================================================
+  // 1. DỰNG BỨC THƯ CỔ + PHONG BÌ DẤU SÁP ĐỎ + BÚT LÔNG TRẮNG (HÌNH SỐ 1)
+  // =========================================================================
+  function buildVintageLetter() {
+    const rot = (x, y, ang) => {
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      return [x * ca - y * sa, x * sa + y * ca];
+    };
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = letterGrid[r * COLS + c];
+        const { u, v } = cell;
+        const paperNoise = vnoise(u * 4.2 + 2.1, v * 4.2 + 5.7);
+        const fineGrain = vnoise(u * 12.5, v * 12.5);
+
+        // --- Lớp A: Tờ giấy thư cũ phía sau (nghiêng nhẹ sang phải) ---
+        const [bx, by] = rot(u + 0.04, v + 0.14, -0.17);
+        if (Math.abs(bx) <= 0.39 && Math.abs(by) <= 0.50) {
+          const edgeD = Math.min(0.39 - Math.abs(bx), 0.50 - Math.abs(by));
+          const burnt = smooth(0.11, 0.0, edgeD);
+          const shade = clamp(0.62 + 0.24 * paperNoise - 0.34 * burnt + 0.08 * fineGrain, 0.18, 0.96);
+          cell.type = "paper";
+          cell.shade = shade;
+          cell.rim = burnt > 0.4 ? 0.85 : 0.25;
+          cell.r = lerp(110, 232, shade);
+          cell.g = lerp(74, 198, shade);
+          cell.b = lerp(38, 136, shade);
+
+          // Chữ viết tay mờ "P..." và các dòng chữ thảo lấp ló phía trên phong bì
+          const scriptRow = Math.sin(by * 36.0 + Math.sin(bx * 18.0) * 1.15);
+          const inScript = by > -0.42 && by < 0.14 && Math.abs(bx) < 0.30 && scriptRow > 0.56 && vnoise(bx * 20, by * 12) > 0.42;
+          const pLoop = Math.hypot((bx + 0.14) * 1.5, (by + 0.32) * 1.35);
+          const inBigP = (Math.abs(pLoop - 0.09) < 0.024 && by < -0.22) || (Math.abs(bx + 0.18) < 0.02 && by > -0.35 && by < -0.10);
+
+          if (edgeD < 0.026) {
+            cell.ch = "#";
+            cell.r *= 0.56; cell.g *= 0.50; cell.b *= 0.42;
+          } else if (inBigP || inScript) {
+            cell.type = "ink";
+            cell.shade = 0.72;
+            cell.r = 46; cell.g = 32; cell.b = 20;
+            cell.ch = inBigP ? "@" : (Math.sin(bx * 45) > 0 ? "~" : "-");
+          } else {
+            cell.ch = shade > 0.76 ? "=" : (shade > 0.58 ? "+" : (shade > 0.40 ? ":" : "."));
+          }
+        }
+
+        // --- Lớp B: Phong bì tam giác phía trước (nghiêng ngược chiều giấy sau) ---
+        const [ex, ey] = rot(u - 0.05, v - 0.16, 0.30);
+        if (Math.abs(ex) <= 0.49 && Math.abs(ey) <= 0.34) {
+          const edgeD = Math.min(0.49 - Math.abs(ex), 0.34 - Math.abs(ey));
+          const burnt = smooth(0.09, 0.0, edgeD);
+          // Đổ bóng mềm lên tờ giấy sau
+          const flapLineY = -0.34 + 0.72 * (0.49 - Math.abs(ex));
+          const isTopFlap = ey <= flapLineY;
+          const flapSeam = Math.abs(ey - flapLineY);
+          const botSeam = Math.abs(ey - (0.34 - 0.52 * (0.49 - Math.abs(ex))));
+          const isFold = flapSeam < 0.028 || (ey > flapLineY && botSeam < 0.026 && Math.abs(ex) > 0.08);
+
+          const creaseShadow = isTopFlap ? 0.08 : (ey > flapLineY && flapSeam < 0.065 ? -0.14 : -0.02);
+          const shade = clamp(0.68 + 0.22 * paperNoise + creaseShadow - 0.30 * burnt + 0.06 * fineGrain, 0.20, 1.0);
+
+          cell.type = "envelope";
+          cell.shade = shade;
+          cell.rim = (edgeD < 0.03 || isFold) ? 0.85 : 0.2;
+          cell.r = lerp(124, 244, shade);
+          cell.g = lerp(88, 212, shade);
+          cell.b = lerp(46, 152, shade);
+
+          if (edgeD < 0.026) {
+            cell.ch = "#";
+            cell.r *= 0.60; cell.g *= 0.54; cell.b *= 0.44;
+          } else if (isFold) {
+            cell.r *= 0.56; cell.g *= 0.48; cell.b *= 0.38;
+            cell.ch = Math.abs(ex) < 0.04 ? "=" : (ex * (isTopFlap ? 1 : -1) > 0 ? "/" : "\\");
+          } else {
+            cell.ch = shade > 0.80 ? "%" : (shade > 0.64 ? "+" : (shade > 0.44 ? "-" : ":"));
+          }
+
+          // --- Lớp C: Con dấu sáp đỏ (ngay đỉnh tam giác phong bì) ---
+          const sx = ex - 0.0, sy = ey - 0.015;
+          const sAng = Math.atan2(sy, sx);
+          const sealR = Math.hypot(sx, sy);
+          const wobble = 0.118 * (1 + 0.09 * Math.sin(sAng * 5 + 0.7) + 0.06 * Math.cos(sAng * 3 - 0.4));
+          if (sealR <= wobble) {
+            const innerRing = Math.abs(sealR - wobble * 0.62);
+            const hl = clamp((-sx - sy) / 0.16, 0, 1);
+            const ss = clamp(0.45 + 0.45 * hl - (innerRing < 0.016 ? 0.28 : 0) - 0.25 * smooth(wobble * 0.78, wobble, sealR), 0.20, 1.0);
+            cell.type = "seal";
+            cell.shade = ss;
+            cell.rim = sealR > wobble * 0.72 ? 0.9 : 0.4;
+            cell.r = lerp(128, 242, ss);
+            cell.g = lerp(22, 66, ss);
+            cell.b = lerp(18, 48, ss);
+            cell.ch = innerRing < 0.018 ? "O" : (ss > 0.72 ? "@" : (ss > 0.46 ? "#" : "%"));
+          }
+        }
+
+        // --- Lớp D: Bút lông trắng + ngòi kim loại (nằm chéo trái -> dưới giữa) ---
+        const qx0 = -0.64, qy0 = -0.82;
+        const qx1 =  0.07, qy1 =  0.74;
+        const qdx = qx1 - qx0, qdy = qy1 - qy0;
+        const qLen = Math.hypot(qdx, qdy);
+        const qt = ((u - qx0) * qdx + (v - qy0) * qdy) / (qLen * qLen);
+
+        if (qt >= -0.02 && qt <= 1.02) {
+          const px = qx0 + qt * qdx;
+          const py = qy0 + qt * qdy;
+          // Khoảng cách vuông góc (dương = phía trên phải, âm = phía dưới trái)
+          const perp = ((u - px) * -qdy + (v - py) * qdx) / qLen;
+
+          // Thân ống bút trắng
+          const shaftW = qt < 0.76 ? lerp(0.016, 0.026, qt / 0.76) : 0.024;
+          // Cánh lông vũ bất đối xứng phồng đẹp ở đoạn trên-giữa
+          const ft = clamp((qt + 0.02) / 0.76, 0, 1);
+          const vaneProfile = Math.pow(Math.sin(ft * Math.PI), 0.72) * (1.05 - 0.18 * ft);
+          const barbNotch = 1 + 0.05 * Math.sin(ft * 26.0);
+          const vaneRight = qt < 0.73 ? 0.115 * vaneProfile * barbNotch : 0;
+          const vaneLeft  = qt < 0.73 ? 0.165 * vaneProfile * barbNotch : 0;
+
+          if (qt >= 0.85 && qt <= 1.02) {
+            // Ngòi kim loại nhọn tối màu
+            const nt = (qt - 0.85) / 0.17;
+            const nibW = 0.036 * (1 - nt * 0.88);
+            if (Math.abs(perp) <= nibW) {
+              const slit = Math.abs(perp) < 0.008 && nt < 0.72;
+              cell.type = "nib";
+              cell.shade = slit ? 0.25 : clamp(0.45 + (perp > 0 ? 0.42 : -0.1), 0.2, 0.96);
+              cell.rim = 0.85;
+              cell.r = lerp(54, 212, cell.shade);
+              cell.g = lerp(54, 206, cell.shade);
+              cell.b = lerp(58, 198, cell.shade);
+              cell.ch = nt > 0.78 ? "V" : (slit ? "|" : "#");
+            }
+          } else if (qt >= 0.76 && qt < 0.85) {
+            // Khớp cổ kim loại bọc bạc
+            if (Math.abs(perp) <= 0.036) {
+              const ring = Math.sin((qt - 0.76) * 165) > 0;
+              cell.type = "nib";
+              cell.shade = ring ? 0.88 : 0.40;
+              cell.rim = 0.75;
+              cell.r = ring ? 220 : 88;
+              cell.g = ring ? 214 : 84;
+              cell.b = ring ? 204 : 82;
+              cell.ch = ring ? "=" : "#";
+            }
+          } else if (Math.abs(perp) <= shaftW) {
+            // Trục giữa bút lông màu trắng ngà
+            cell.type = "quill";
+            cell.shade = 0.96;
+            cell.rim = 0.85;
+            cell.r = 252; cell.g = 247; cell.b = 236;
+            cell.ch = "|";
+          } else if (perp <= vaneRight && perp >= -vaneLeft && qt < 0.73) {
+            // Phiến lông trắng mịn có sọc chéo tự nhiên
+            const norm = perp >= 0 ? perp / (vaneRight || 1) : -perp / (vaneLeft || 1);
+            const barb = 0.5 + 0.5 * Math.sin(ft * 46.0 - norm * 7.5);
+            const shade = clamp(0.68 + 0.24 * (1 - norm * 0.5) + 0.14 * barb - (perp < 0 ? 0.08 : 0), 0.42, 1.0);
+            cell.type = "quill";
+            cell.shade = shade;
+            cell.rim = norm > 0.72 ? 0.65 : 0.25;
+            cell.r = lerp(164, 255, shade);
+            cell.g = lerp(162, 252, shade);
+            cell.b = lerp(156, 244, shade);
+            cell.ch = barb > 0.62 ? (perp < 0 ? "/" : "\\") : (shade > 0.82 ? "@" : "=");
+          }
+        }
+      }
+    }
+  }
+  buildVintageLetter();
+
+  // =========================================================================
+  // 2. DỰNG CHÙM HOA LY VÀNG CỔ ĐIỂN (HÌNH SỐ 2)
+  // =========================================================================
+  function evalCurvedBlade(u, v, x0, y0, x1, y1, bend, maxW, tipPow, waviness = 0, waveFreq = 0, samples = 34) {
+    const dx = x1 - x0, dy = y1 - y0;
+    const len = Math.hypot(dx, dy) || 1;
+    const mx = (x0 + x1) * 0.5 - (dy / len) * bend * len;
+    const my = (y0 + y1) * 0.5 + (dx / len) * bend * len;
+
+    let minDist = 999, bestT = 0, bestSide = 0, bestTx = 1, bestTy = 0;
+    for (let i = 0; i <= samples; i++) {
+      const t = i / samples;
+      const it = 1 - t;
+      const px = it * it * x0 + 2 * it * t * mx + t * t * x1;
+      const py = it * it * y0 + 2 * it * t * my + t * t * y1;
+      const tx = 2 * it * (mx - x0) + 2 * t * (x1 - mx);
+      const ty = 2 * it * (my - y0) + 2 * t * (y1 - my);
+      const d = Math.hypot(u - px, v - py);
+      if (d < minDist) {
+        minDist = d;
+        bestT = t;
+        bestTx = tx;
+        bestTy = ty;
+        bestSide = ((u - px) * -ty + (v - py) * tx) / (Math.hypot(tx, ty) || 1);
+      }
+    }
+
+    let w = maxW * Math.pow(Math.max(0, Math.sin(Math.PI * bestT)), tipPow) * (1.06 - 0.14 * bestT);
+    if (waviness > 0 && bestT > 0.15 && bestT < 0.94) {
+      w *= 1 + waviness * Math.sin(bestT * waveFreq * Math.PI);
+    }
+    if (minDist > w || w < 0.004) return null;
+
+    return {
+      bestT,
+      normD: minDist / w,
+      side: bestSide,
+      ang: Math.atan2(bestTy, bestTx)
+    };
+  }
+
+  function paintLilyLeaf(x0, y0, x1, y1, bend, maxW) {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = lilyGrid[r * COLS + c];
+        const res = evalCurvedBlade(cell.u, cell.v, x0, y0, x1, y1, bend, maxW, 0.78, 0.04, 4);
+        if (!res) continue;
+        const { bestT, normD, ang, side } = res;
+        const midrib = smooth(0.0, 0.22, normD);
+        const edgeHl = smooth(0.62, 1.0, normD) * 0.26;
+        const vein = 0.08 * Math.sin(bestT * 10 - normD * 3.8);
+        const topBias = side < 0 ? 0.16 : -0.05;
+        const shade = clamp(0.26 + 0.42 * midrib + edgeHl + vein + topBias - 0.14 * bestT, 0.14, 0.96);
+
+        cell.type = "leaf";
+        cell.shade = shade;
+        cell.rim = normD > 0.72 ? 0.72 : 0.18;
+        // Tông xanh ô-liu ánh đồng giống lá hình số 2
+        cell.r = lerp(42, 186, shade);
+        cell.g = lerp(36, 152, shade);
+        cell.b = lerp(14, 68, shade);
+
+        if (normD < 0.14) cell.ch = Math.abs(Math.sin(ang)) > 0.7 ? "|" : (Math.cos(ang) * Math.sin(ang) > 0 ? "\\" : "/");
+        else if (shade > 0.74) cell.ch = "#";
+        else if (shade > 0.56) cell.ch = Math.cos(ang) * Math.sin(ang) >= 0 ? "\\" : "/";
+        else if (shade > 0.36) cell.ch = "~";
+        else cell.ch = LEAF_RAMP[Math.max(1, Math.floor(shade * LEAF_RAMP.length))];
+      }
+    }
+  }
+
+  function paintLilyPetal(x0, y0, x1, y1, bend, maxW, baseBright = 0.78, throatDark = 0.35, isBud = false) {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = lilyGrid[r * COLS + c];
+        const res = evalCurvedBlade(cell.u, cell.v, x0, y0, x1, y1, bend, maxW, isBud ? 0.65 : 0.62, isBud ? 0.02 : 0.08, 6);
+        if (!res) continue;
+        const { bestT, normD, ang, side } = res;
+
+        // Sọc gân dọc giống cánh ly vẽ sơn dầu cổ điển
+        const striation = 0.095 * Math.sin(normD * 14.0 + bestT * 3.2) + 0.055 * vnoise(cell.u * 10, cell.v * 10);
+        const throat = smooth(0.0, 0.30, bestT);
+        const centerCrease = smooth(0.0, 0.16, normD);
+        const rolledEdge = smooth(0.55, 0.98, normD);
+        const dirLight = side < 0 ? 0.10 : -0.05;
+
+        const shade = clamp(
+          baseBright * (lerp(1 - throatDark, 1.0, throat)) * (0.76 + 0.24 * centerCrease) +
+          0.18 * rolledEdge + striation + dirLight - 0.10 * Math.pow(bestT, 2.2),
+          0.18, 1.0
+        );
+
+        // Hơi ngả vàng đồng ấm ở họng hoa, sáng kem ngà ở rìa cánh
+        cell.type = "petal";
+        cell.shade = shade;
+        cell.rim = clamp(rolledEdge * 0.85 + smooth(0.75, 1.0, bestT) * 0.3, 0, 1);
+
+        const cream = smooth(0.45, 1.0, shade);
+        cell.r = lerp(128, 255, Math.pow(shade, 0.72));
+        cell.g = lerp(84, 232, cream * 0.88 + shade * 0.12);
+        cell.b = lerp(34, 184, Math.pow(cream, 1.35));
+
+        if (rolledEdge > 0.72 && shade > 0.74) cell.ch = (c + r) % 2 === 0 ? "@" : "#";
+        else if (shade > 0.78) cell.ch = (c + r) % 2 === 0 ? "%" : "*";
+        else if (shade > 0.60) cell.ch = Math.abs(Math.sin(ang)) > 0.72 ? "|" : (Math.cos(ang) * Math.sin(ang) >= 0 ? "\\" : "/");
+        else if (shade > 0.42) cell.ch = (c + r) % 2 === 0 ? "=" : "+";
+        else cell.ch = shade > 0.28 ? ":" : ".";
+      }
+    }
+  }
+
+  function paintStamen(x0, y0, x1, y1, bend) {
+    const dx = x1 - x0, dy = y1 - y0;
+    const len = Math.hypot(dx, dy) || 1;
+    const mx = (x0 + x1) * 0.5 - (dy / len) * bend * len;
+    const my = (y0 + y1) * 0.5 + (dx / len) * bend * len;
+
+    // Vẽ sợi chỉ nhụy mảnh
+    for (let i = 0; i <= 18; i++) {
+      const t = i / 18, it = 1 - t;
+      const u = it * it * x0 + 2 * it * t * mx + t * t * x1;
+      const v = it * it * y0 + 2 * it * t * my + t * t * y1;
+      const c = Math.round(((u / GRID_ASPECT + 1) * 0.5) * (COLS - 1));
+      const r = Math.round(((v + 1) * 0.5) * (ROWS - 1));
+      if (c < 0 || c >= COLS || r < 0 || r >= ROWS) continue;
+      const cell = lilyGrid[r * COLS + c];
+      cell.type = "stamen";
+      cell.shade = 0.80;
+      cell.rim = 0.4;
+      cell.r = 186; cell.g = 172; cell.b = 92;
+      cell.ch = Math.abs(dx) > Math.abs(dy) * 1.1 ? "-" : (dx * dy > 0 ? "\\" : "|");
+    }
+
+    // Bao phấn nâu đỏ sẫm đặc trưng của hoa ly
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cell = lilyGrid[r * COLS + c];
+        const d = Math.hypot((cell.u - x1) * 1.15, (cell.v - y1) * 0.88);
+        if (d <= 0.044) {
+          const hl = clamp(1 - d / 0.044, 0, 1);
+          cell.type = "anther";
+          cell.shade = 0.72 + 0.28 * hl;
+          cell.rim = 0.9;
+          cell.r = lerp(92, 168, hl);
+          cell.g = lerp(32, 72, hl);
+          cell.b = lerp(12, 30, hl);
+          cell.ch = hl > 0.5 ? "@" : "#";
+        }
+      }
+    }
+  }
+
+  function buildGoldenLily() {
+    // 1. Cụm lá ô-liu tối màu phía sau và quanh cuống
+    paintLilyLeaf(0.14, -0.06, 0.90, -0.14, 0.22, 0.105);   // lá vươn phải trên
+    paintLilyLeaf(-0.14, 0.16, -0.94, 0.20, 0.22, 0.138);  // lá lớn vươn trái
+    paintLilyLeaf(-0.10, 0.28, -0.62, 0.44, 0.12, 0.095);  // lá phụ trái dưới
+    paintLilyLeaf(-0.08, 0.14, -0.34, 0.54, 0.14, 0.108);  // lá đỡ dưới nụ
+    paintLilyLeaf(0.02, 0.22, 0.28, 0.82, -0.14, 0.115);   // lá trung tâm chéo phải
+    paintLilyLeaf(-0.04, 0.34, -0.18, 0.86, 0.10, 0.105);  // lá rủ đáy trái
+    paintLilyLeaf(0.08, 0.08, 0.16, 0.52, -0.10, 0.112);   // cuống cụm lá giữa
+
+    // 2. Nụ hoa ly vàng thon dài hướng xuống dưới bên trái
+    paintLilyPetal(-0.04, 0.42, -0.72, 0.64, -0.06, 0.128, 0.82, 0.26, true);
+
+    // 3. Bông ly vàng phụ (bên phải phía dưới, quay chếch phải)
+    paintLilyPetal(0.34, 0.26, 0.66, 0.04, 0.14, 0.132, 0.78, 0.34);
+    paintLilyPetal(0.36, 0.30, 0.88, 0.30, 0.14, 0.135, 0.84, 0.32);
+    paintLilyPetal(0.32, 0.34, 0.06, 0.46, -0.14, 0.122, 0.74, 0.38);
+    paintLilyPetal(0.38, 0.38, 0.66, 0.76, -0.12, 0.135, 0.80, 0.34);
+    paintLilyPetal(0.34, 0.40, 0.30, 0.78, 0.16, 0.138, 0.86, 0.36);
+    paintLilyPetal(0.35, 0.28, 0.50, 0.16, -0.10, 0.112, 0.88, 0.30);
+    // Nhụy hoa ly phụ
+    paintStamen(0.36, 0.32, 0.58, 0.34, 0.10);
+    paintStamen(0.36, 0.32, 0.62, 0.43, -0.08);
+    paintStamen(0.36, 0.32, 0.51, 0.44, -0.12);
+
+    // 4. Bông ly vàng chính lớn (giữa phía trên, 6 cánh cong kiêu sa)
+    paintLilyPetal(-0.04, -0.22, -0.40, -0.84, -0.12, 0.172, 0.82, 0.34);  // trên trái
+    paintLilyPetal(0.02, -0.22, 0.22, -0.82, 0.16, 0.165, 0.84, 0.34);     // trên phải
+    paintLilyPetal(-0.08, -0.20, -0.86, -0.22, 0.22, 0.188, 0.88, 0.32);   // xòe trái
+    paintLilyPetal(0.05, -0.20, 0.64, -0.32, 0.18, 0.188, 0.86, 0.32);     // xòe phải
+    paintLilyPetal(-0.06, -0.14, -0.40, 0.28, 0.18, 0.185, 0.88, 0.38);    // rủ dưới trái
+    paintLilyPetal(0.02, -0.14, 0.24, 0.30, -0.14, 0.178, 0.80, 0.38);     // rủ dưới phải
+
+    // 5. Nhụy hoa ly chính + 5 bao phấn nâu đỏ sẫm
+    paintStamen(-0.03, -0.20, -0.17, -0.42, 0.14);
+    paintStamen(-0.02, -0.20, -0.09, -0.49, 0.08);
+    paintStamen(-0.01, -0.20,  0.02, -0.54, -0.06);
+    paintStamen( 0.00, -0.20,  0.14, -0.42, -0.14);
+    paintStamen( 0.00, -0.20,  0.09, -0.35, -0.10);
+  }
+  buildGoldenLily();
+
+  // =========================================================================
+  // 3. VẼ CHIM BỒ CÂU TRẮNG (HÌNH SỐ 4) ĐẬU LÊN CHỮ "Khôiiii"
+  // =========================================================================
+  function drawFeatherFan(g, ox, oy, angStart, angEnd, count, lenStart, lenEnd, fillLight, fillMid, strokeCol, widthScale = 1, curveSign = 1) {
+    for (let i = 0; i < count; i++) {
+      const f = count > 1 ? i / (count - 1) : 0;
+      const ang = lerp(angStart, angEnd, f);
+      const len = lerp(lenStart, lenEnd, Math.pow(f, 0.88)) * (0.94 + 0.08 * Math.sin(f * Math.PI));
+      const w = (7.2 - 1.5 * f) * widthScale;
+
+      g.save();
+      g.translate(ox, oy);
+      g.rotate(ang);
+      const grad = g.createLinearGradient(0, -w, len, w);
+      grad.addColorStop(0, fillMid);
+      grad.addColorStop(0.55, fillLight);
+      grad.addColorStop(1, fillMid);
+
+      g.beginPath();
+      g.moveTo(0, -w * 0.45);
+      g.quadraticCurveTo(len * 0.55, -w * (1.05 + 0.1 * curveSign), len, 0);
+      g.quadraticCurveTo(len * 0.55, w * (1.05 - 0.1 * curveSign), 0, w * 0.45);
+      g.closePath();
+      g.fillStyle = grad;
+      g.fill();
+      g.strokeStyle = strokeCol;
+      g.lineWidth = 0.8;
+      g.stroke();
+
+      // Sống lông mảnh
+      g.beginPath();
+      g.moveTo(4, 0);
+      g.quadraticCurveTo(len * 0.5, curveSign * 0.8, len * 0.90, 0);
+      g.strokeStyle = "rgba(176, 162, 148, 0.42)";
+      g.lineWidth = 0.7;
+      g.stroke();
+      g.restore();
+    }
+  }
+
+  function drawWhiteDove(x, y, scale, wingFlap, bodyPitch, faceLeft = true) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(faceLeft ? -scale : scale, scale);
+    ctx.rotate(bodyPitch);
+
+    // Ánh sáng trắng ngà dịu quanh bộ lông bồ câu
+    ctx.shadowColor = "rgba(255, 242, 224, 0.55)";
+    ctx.shadowBlur = 12;
+
+    // 1. Cánh sau (giơ cao bên phải phía sau thân)
+    ctx.save();
+    ctx.translate(6, -34);
+    ctx.rotate(0.18 - wingFlap * 0.78);
+    drawFeatherFan(ctx, 0, 0, -1.35, -0.46, 8, 42, 68, "#fbf8f2", "#dbd3c7", "rgba(130, 118, 106, 0.42)", 1.0, 1);
+    drawFeatherFan(ctx, -2, -2, -1.42, -0.52, 6, 22, 34, "#fdfbf7", "#e3dbd0", "rgba(145, 134, 122, 0.3)", 1.15, 1);
+    ctx.restore();
+
+    // 2. Đuôi xòe quạt xuống dưới bên trái
+    drawFeatherFan(ctx, -10, -19, 2.15, 3.04, 7, 36, 48, "#fcf9f3", "#d8cfc2", "rgba(128, 116, 104, 0.44)", 1.12, -1);
+
+    // 3. Chân nhỏ màu hồng cam bám chặt vào nét chữ "Khôiiii"
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#c96e68";
+    ctx.lineCap = "round";
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(-5, -13); ctx.lineTo(-4, -2);
+    ctx.moveTo(4, -12);  ctx.lineTo(3, -1);
+    ctx.stroke();
+    // Ngón chân nhỏ ôm chữ
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-4, -2); ctx.lineTo(-9, 1);
+    ctx.moveTo(-4, -2); ctx.lineTo(0, 1);
+    ctx.moveTo(3, -1);  ctx.lineTo(-1, 2);
+    ctx.moveTo(3, -1);  ctx.lineTo(8, 1);
+    ctx.stroke();
+
+    // 4. Thân bồ câu trắng tròn mềm mại
+    ctx.shadowColor = "rgba(255, 244, 226, 0.45)";
+    ctx.shadowBlur = 8;
+    const bodyGrad = ctx.createRadialGradient(14, -36, 4, 2, -24, 34);
+    bodyGrad.addColorStop(0, "#ffffff");
+    bodyGrad.addColorStop(0.58, "#f3eee6");
+    bodyGrad.addColorStop(1, "#cfc6b9");
+
+    ctx.beginPath();
+    ctx.moveTo(-18, -19);
+    ctx.bezierCurveTo(-10, -8, 14, -6, 23, -18);
+    ctx.bezierCurveTo(30, -28, 28, -42, 21, -48);
+    ctx.bezierCurveTo(16, -54, 6, -52, 4, -44);
+    ctx.bezierCurveTo(-4, -42, -16, -34, -18, -19);
+    ctx.closePath();
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+    ctx.strokeStyle = "rgba(138, 126, 114, 0.35)";
+    ctx.lineWidth = 1.0;
+    ctx.stroke();
+
+    // 5. Đầu + mắt đen long lanh + mỏ hồng nhạt
+    const headGrad = ctx.createRadialGradient(18, -50, 2, 16, -47, 13);
+    headGrad.addColorStop(0, "#ffffff");
+    headGrad.addColorStop(0.65, "#f5f0e8");
+    headGrad.addColorStop(1, "#d9d0c4");
+    ctx.beginPath();
+    ctx.ellipse(16, -47, 11.2, 9.6, -0.1, 0, Math.PI * 2);
+    ctx.fillStyle = headGrad;
+    ctx.fill();
+
+    // Mỏ hồng cam nhỏ xinh
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.moveTo(26, -48);
+    ctx.lineTo(34, -45);
+    ctx.lineTo(25, -42.5);
+    ctx.closePath();
+    ctx.fillStyle = "#d99282";
+    ctx.fill();
+    ctx.strokeStyle = "#9e6258";
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+
+    // Mắt đen có đốm sáng nhỏ
+    ctx.beginPath();
+    ctx.arc(21.2, -47.8, 2.1, 0, Math.PI * 2);
+    ctx.fillStyle = "#2b201c";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(21.9, -48.5, 0.7, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+
+    // 6. Cánh trước (giơ cao bên trái, tạo điểm nhấn uyển chuyển)
+    ctx.save();
+    ctx.translate(-3, -31);
+    ctx.rotate(-0.14 + wingFlap * 0.92);
+    drawFeatherFan(ctx, 0, 0, -2.55, -1.55, 9, 44, 70, "#ffffff", "#dfd7cb", "rgba(130, 118, 106, 0.46)", 1.05, -1);
+    drawFeatherFan(ctx, 0, 2, -2.58, -1.48, 7, 24, 38, "#ffffff", "#e7e0d6", "rgba(145, 134, 122, 0.34)", 1.18, -1);
+    drawFeatherFan(ctx, 2, 4, -2.52, -1.35, 5, 14, 22, "#fffdf9", "#ece6dc", "rgba(150, 140, 128, 0.25)", 1.25, -1);
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 4. KÍCH THƯỚC MÀN HÌNH & ĐÁP ỨNG (ĐIỆN THOẠI QUÉT QR + MÁY TÍNH)
+  // =========================================================================
+  let VW = window.innerWidth, VH = window.innerHeight, DPR = 1;
+  let cellW = 10, cellH = 17, fontPx = 15, gridX = 0, gridY = 0;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    VW = window.innerWidth;
+    VH = window.innerHeight;
+    canvas.width = Math.round(VW * DPR);
+    canvas.height = Math.round(VH * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    const maxW = VW * 0.96;
+    const maxH = VH * 0.84;
+    cellH = Math.min(maxH / ROWS, maxW / (COLS * CHAR_ASPECT));
+    cellW = cellH * CHAR_ASPECT;
+    fontPx = Math.max(6, Math.round(cellH * 0.98));
+
+    gridX = (VW - COLS * cellW) * 0.5;
+    gridY = (VH - ROWS * cellH) * 0.46;
+
+    bloomCanvas.width = Math.max(120, Math.round(VW * 0.26));
+    bloomCanvas.height = Math.max(80, Math.round(VH * 0.26));
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // =========================================================================
+  // 5. HỆ THỐNG HẠT: TIM HỒNG + TIM XANH DƯƠNG + NỐT NHẠC + BỤI SÁNG
+  // =========================================================================
+  const ambientMotes = Array.from({ length: 78 }, () => ({
+    x: Math.random(),
+    y: Math.random(),
+    vy: 0.011 + Math.random() * 0.022,
+    ph: Math.random() * Math.PI * 2,
+    sp: 1.2 + Math.random() * 2.4,
+    ch: [".", ":", "|", "'", "`", "*"][Math.floor(Math.random() * 6)]
+  }));
+
+  const emberSparks = [];
+  const celebrationParticles = [];
+  const heartShockwaves = [];
+  const textSparkles = [];
+  const doveTrail = [];
+  const pendingTimeouts = [];
+
+  const MINI_HEART_ART = [
+    " ** ** ",
+    "*******",
+    " ***** ",
+    "  ***  ",
+    "   *   "
+  ];
+
+  const PINK_HEARTS = [
+    [255, 58, 112],
+    [255, 102, 148],
+    [255, 148, 184],
+    [232, 42, 86]
+  ];
+  const BLUE_HEARTS = [
+    [66, 162, 255],
+    [118, 204, 255],
+    [42, 122, 246],
+    [164, 226, 255]
+  ];
+  const NOTE_COLORS = [
+    [255, 226, 154], // vàng kem ấm
+    [146, 218, 255], // xanh dương sáng
+    [255, 184, 214], // hồng phấn
+    [255, 248, 226]  // trắng ngà
+  ];
+  const MUSIC_NOTES = ["♪", "♫", "♬", "♩"];
+
+  function schedule(fn, ms) {
+    const id = setTimeout(fn, ms);
+    pendingTimeouts.push(id);
+  }
+
+  function spawnTopFountain(count) {
+    for (let i = 0; i < count; i++) {
+      const rx = gridX + cellW * (14 + Math.random() * (COLS - 28));
+      const ry = gridY + cellH * (6 + Math.random() * 5);
+      emberSparks.push({
+        x: rx,
+        y: ry,
+        vx: (Math.random() - 0.5) * VW * 0.08,
+        vy: -(VH * (0.05 + Math.random() * 0.12)),
+        life: 0.9 + Math.random() * 1.1,
+        age: 0,
+        ch: [".", "*", "+", "~", ":", "'"][Math.floor(Math.random() * 6)],
+        col: Math.random() < 0.45 ? [255, 226, 168] : (Math.random() < 0.78 ? [242, 146, 74] : [224, 64, 52])
+      });
+    }
+  }
+
+  function spawnDissolveSpark(x, y, warm = true) {
+    if (emberSparks.length > 260) return;
+    emberSparks.push({
+      x, y,
+      vx: (Math.random() - 0.5) * 42,
+      vy: (Math.random() - 0.65) * 38,
+      life: 0.75 + Math.random() * 0.85,
+      age: 0,
+      ch: [".", ":", "*", "+", "-"][Math.floor(Math.random() * 5)],
+      col: warm ? [255, 198 + Math.random() * 48, 108 + Math.random() * 52] : [226, 72, 62]
+    });
+  }
+
+  function pickCelebrationParticle() {
+    const roll = Math.random();
+    if (roll < 0.38) {
+      // Trái tim hồng
+      const col = PINK_HEARTS[Math.floor(Math.random() * PINK_HEARTS.length)];
+      return {
+        kind: Math.random() < 0.2 ? "ascii" : "glyph",
+        ch: Math.random() < 0.8 ? "♥" : "♡",
+        col
+      };
+    } else if (roll < 0.72) {
+      // Trái tim xanh dương
+      const col = BLUE_HEARTS[Math.floor(Math.random() * BLUE_HEARTS.length)];
+      return {
+        kind: Math.random() < 0.2 ? "ascii" : "glyph",
+        ch: Math.random() < 0.8 ? "♥" : "♡",
+        col
+      };
+    } else {
+      // Nốt nhạc lung linh
+      const col = NOTE_COLORS[Math.floor(Math.random() * NOTE_COLORS.length)];
+      return {
+        kind: "note",
+        ch: MUSIC_NOTES[Math.floor(Math.random() * MUSIC_NOTES.length)],
+        col
+      };
+    }
+  }
+
+  function spawnCelebrationBurst(ox, oy, count = 96, power = 1.0) {
+    const baseSpeed = Math.min(VW, VH) * 0.52 * power;
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = baseSpeed * (0.18 + Math.pow(Math.random(), 0.72) * 0.98);
+      const spec = pickCelebrationParticle();
+      celebrationParticles.push({
+        x: ox + (Math.random() - 0.5) * 26,
+        y: oy + (Math.random() - 0.5) * 24,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 48 * power,
+        g: spec.kind === "note" ? 68 + Math.random() * 54 : 112 + Math.random() * 88,
+        drag: spec.kind === "note" ? 0.964 : 0.955 + Math.random() * 0.024,
+        age: 0,
+        life: (spec.kind === "note" ? 2.4 : 2.0) + Math.random() * 2.0,
+        size: spec.kind === "ascii" ? (7 + Math.random() * 4.5) : (spec.kind === "note" ? (17 + Math.random() * 22) : (14 + Math.random() * 24)),
+        rot: (Math.random() - 0.5) * 0.55,
+        vRot: (Math.random() - 0.5) * (spec.kind === "note" ? 2.0 : 1.3),
+        swayPh: Math.random() * Math.PI * 2,
+        kind: spec.kind,
+        ch: spec.ch,
+        col: spec.col
+      });
+    }
+  }
+
+  function triggerMegaExplosion(cx, cy) {
+    flashAlpha = 0.28;
+    shakeTime = 0.30;
+    // 3 vòng sóng xung kích hình tim: hồng -> xanh dương -> vàng kem
+    heartShockwaves.push({ cx, cy, age: 0, delay: 0.00, life: 1.55, maxScale: Math.max(VW, VH) * 0.056, col: [255, 86, 138] });
+    heartShockwaves.push({ cx, cy, age: 0, delay: 0.16, life: 1.65, maxScale: Math.max(VW, VH) * 0.066, col: [98, 186, 255] });
+    heartShockwaves.push({ cx, cy, age: 0, delay: 0.32, life: 1.75, maxScale: Math.max(VW, VH) * 0.075, col: [255, 218, 152] });
+
+    spawnCelebrationBurst(cx, cy, 130, 1.15);
+    schedule(() => spawnCelebrationBurst(VW * 0.22, VH * 0.36, 36, 0.72), 180);
+    schedule(() => spawnCelebrationBurst(VW * 0.78, VH * 0.34, 36, 0.72), 300);
+    schedule(() => spawnCelebrationBurst(VW * 0.50, VH * 0.74, 32, 0.74), 430);
+  }
+
+  function spawnAmbientParticle() {
+    if (celebrationParticles.length > 260) return;
+    const spec = pickCelebrationParticle();
+    celebrationParticles.push({
+      x: Math.random() * VW,
+      y: VH + 26,
+      vx: (Math.random() - 0.5) * 32,
+      vy: -(66 + Math.random() * 88),
+      g: -6,
+      drag: 0.996,
+      age: 0,
+      life: 4.5 + Math.random() * 2.5,
+      size: spec.kind === "ascii" ? 9 : (spec.kind === "note" ? (15 + Math.random() * 18) : (13 + Math.random() * 19)),
+      rot: (Math.random() - 0.5) * 0.45,
+      vRot: (Math.random() - 0.5) * 0.8,
+      swayPh: Math.random() * Math.PI * 2,
+      kind: spec.kind,
+      ch: spec.ch,
+      col: spec.col
+    });
+  }
+
+  // =========================================================================
+  // 6. TRẠNG THÁI CHƯƠNG TRÌNH & TIMELINE
+  // =========================================================================
+  let t = 0;
+  let lastNow = performance.now();
+  let confessed = false;
+  let clickT = 0;
+  let exploded = false;
+  let typedCountPrev = 0;
+  let flashAlpha = 0;
+  let shakeTime = 0;
+  let ambientAcc = 0;
+  let fountainAcc = 0;
+  let doveBounce = 0;
+
+  function resetAll() {
+    while (pendingTimeouts.length) clearTimeout(pendingTimeouts.pop());
+    t = 0;
+    confessed = false;
+    clickT = 0;
+    exploded = false;
+    typedCountPrev = 0;
+    flashAlpha = 0;
+    shakeTime = 0;
+    doveBounce = 0;
+    emberSparks.length = 0;
+    celebrationParticles.length = 0;
+    heartShockwaves.length = 0;
+    textSparkles.length = 0;
+    doveTrail.length = 0;
+    canvas.classList.remove("ready");
+    replayBtn.classList.remove("show");
+  }
+
+  replayBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    resetAll();
+  });
+
+  canvas.addEventListener("click", (e) => {
+    if (t < 7.2) return;
+    const rect = canvas.getBoundingClientRect();
+    const ox = e.clientX - rect.left;
+    const oy = e.clientY - rect.top;
+
+    if (!confessed) {
+      confessed = true;
+      clickT = 0;
+      exploded = false;
+      typedCountPrev = 0;
+      replayBtn.classList.add("show");
+    } else {
+      doveBounce = 1.0;
+      spawnCelebrationBurst(ox, oy, 48, 0.78);
+      const waveCol = Math.random() < 0.5 ? [255, 92, 138] : [98, 186, 255];
+      heartShockwaves.push({
+        cx: ox, cy: oy, age: 0, delay: 0, life: 1.25,
+        maxScale: Math.min(VW, VH) * 0.036, col: waveCol
+      });
+    }
+  });
+
+  // =========================================================================
+  // 7. VÒNG LẶP VẼ CHÍNH (60 FPS)
+  // =========================================================================
+  function renderFrame(dt) {
+    t += dt;
+    if (t >= 7.2 && !confessed) {
+      canvas.classList.add("ready");
+      replayBtn.classList.add("show");
+    }
+    if (confessed) clickT += dt;
+    if (doveBounce > 0) doveBounce = Math.max(0, doveBounce - dt * 2.2);
+
+    if (t > 3.65 && t < 5.45) {
+      fountainAcc += dt;
+      if (fountainAcc > 0.048) {
+        fountainAcc = 0;
+        spawnTopFountain(4);
+      }
+    }
+
+    if (confessed && !exploded && clickT >= 1.06) {
+      exploded = true;
+      triggerMegaExplosion(VW * 0.5, VH * 0.50);
+    }
+
+    if (exploded && clickT > 1.75) {
+      ambientAcc += dt;
+      if (ambientAcc > 0.13) {
+        ambientAcc = 0;
+        spawnAmbientParticle();
+      }
+    }
+
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#040407";
+    ctx.fillRect(0, 0, VW, VH);
+
+    let shX = 0, shY = 0;
+    if (shakeTime > 0) {
+      shakeTime = Math.max(0, shakeTime - dt);
+      const amp = (shakeTime / 0.30) * 4.8;
+      shX = (Math.random() - 0.5) * 2 * amp;
+      shY = (Math.random() - 0.5) * 2 * amp;
+    }
+
+    ctx.save();
+    ctx.translate(shX, shY);
+
+    // ---- Lớp 1: Bụi sao nền đen ----
+    ctx.font = `400 ${Math.max(9, Math.round(cellH * 0.72))}px "Cascadia Mono", "Consolas", monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i < ambientMotes.length; i++) {
+      const m = ambientMotes[i];
+      m.y += m.vy * dt;
+      if (m.y > 1.03) { m.y = -0.03; m.x = Math.random(); }
+      const tw = 0.25 + 0.75 * Math.max(0, Math.sin(t * m.sp + m.ph));
+      const baseAlpha = t < 0.9 ? 0.55 : 0.22;
+      ctx.fillStyle = `rgba(232, 224, 210, ${(tw * baseAlpha).toFixed(3)})`;
+      ctx.fillText(m.ch, m.x * VW, m.y * VH);
+    }
+
+    // ---- Lớp 2: Lưới ASCII chính (Bức thư cổ -> Tan lửa -> Hoa ly vàng) ----
+    ctx.font = `600 ${fontPx}px "Cascadia Mono", "SF Mono", "Consolas", "Courier New", monospace`;
+
+    const letterIn = smooth(0.75, 1.55, t);
+    const letterHeat = smooth(3.45, 4.95, t);
+    const letterDissolve = smooth(3.95, 6.25, t);
+    const lilyStart = 5.05;
+    const ringRadius = lerp(1.36, 0.04, Math.pow(letterDissolve, 1.15));
+    const breathe = 0.94 + 0.06 * Math.sin(t * 2.0);
+    const shimmerPulse = smooth(1.65, 2.25, t) * (1 - smooth(3.25, 3.85, t));
+
+    // Hào quang vàng kem dịu phía sau chùm ly vàng
+    const auraStrength = smooth(5.4, 8.2, t) * (confessed ? 0.14 : 0.16);
+    if (auraStrength > 0.01) {
+      const gx = gridX + COLS * cellW * 0.5;
+      const gy = gridY + ROWS * cellH * 0.44;
+      const grad = ctx.createRadialGradient(gx, gy, cellH * 2, gx, gy, cellH * 20);
+      grad.addColorStop(0, `rgba(244, 200, 122, ${auraStrength.toFixed(3)})`);
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, VW, VH);
+    }
+
+    for (let r = 0; r < ROWS; r++) {
+      const py = gridY + (r + 0.5) * cellH;
+      for (let c = 0; c < COLS; c++) {
+        const px = gridX + (c + 0.5) * cellW;
+        const lc = letterGrid[r * COLS + c];
+        const fl = lilyGrid[r * COLS + c];
+
+        let drawCh = "";
+        let cr = 0, cg = 0, cb = 0, ca = 0;
+
+        // 2a. Giai đoạn Bức thư cổ + phong bì dấu sáp đỏ + bút lông trắng
+        if (letterIn > 0 && lc.type !== "empty" && letterDissolve < 0.995) {
+          const dCenter = lc.rDist;
+          const stay = smooth(ringRadius + 0.34, ringRadius - 0.14, dCenter);
+          if (stay > 0.04 && (lc.seed * 0.85 < stay || dCenter < ringRadius)) {
+            if (letterDissolve > 0.25 && Math.abs(dCenter - ringRadius) < 0.10 && Math.random() < 0.012) {
+              spawnDissolveSpark(px, py, lc.type !== "seal");
+            }
+
+            const ember = smooth(dCenter - 0.22, dCenter + 0.24, letterHeat * 1.45);
+            const fireR = lerp(212, 255, lc.shade);
+            const fireG = lerp(74, 184, lc.shade * lc.shade);
+            const fireB = lerp(28, 84, lc.shade);
+
+            cr = lerp(lc.r, fireR, ember * (lc.type === "seal" ? 0.45 : 0.72));
+            cg = lerp(lc.g, fireG, ember * (lc.type === "seal" ? 0.45 : 0.72));
+            cb = lerp(lc.b, fireB, ember * (lc.type === "seal" ? 0.45 : 0.72));
+
+            // Lấp lánh nhẹ ánh tím xanh lam lướt qua nét chữ cổ giống video gốc
+            if (shimmerPulse > 0.02 && (lc.type === "ink" || lc.type === "paper" || lc.type === "envelope")) {
+              const sd = Math.hypot((lc.u + 0.04 * Math.sin(t * 2.5)) * 2.1, (lc.v + 0.12 * Math.sin(t * 1.8)) * 1.2);
+              const glow = Math.exp(-sd * sd * 6.5) * shimmerPulse * 0.52;
+              cr = lerp(cr, 178, glow);
+              cg = lerp(cg, 172, glow);
+              cb = lerp(cb, 255, glow);
+            }
+
+            if (letterDissolve > 0.34 && dCenter > ringRadius - 0.08) {
+              drawCh = lc.shade > 0.65 ? "+" : (lc.shade > 0.42 ? "-" : ".");
+            } else {
+              drawCh = lc.ch;
+            }
+            ca = letterIn * stay * (0.38 + 0.62 * lc.shade);
+          }
+        }
+
+        // 2b. Giai đoạn Hoa ly vàng nở rộ
+        const itemDelay = fl.type === "leaf" ? 0 : (fl.type === "petal" ? 0.25 : 0.70);
+        const lilyA = smooth(lilyStart + itemDelay, lilyStart + itemDelay + 1.45, t);
+        if (fl.type !== "empty" && lilyA > 0.01) {
+          const pulse = 0.93 + 0.07 * Math.sin(t * 2.3 - fl.rDist * 3.2);
+          const bright = fl.type === "anther" ? 1.0 : clamp(pulse * breathe, 0.85, 1.08);
+          const tr = clamp(fl.r * bright, 0, 255);
+          const tg = clamp(fl.g * bright, 0, 255);
+          const tb = clamp(fl.b * bright, 0, 255);
+
+          const blend = clamp(lilyA * 1.15, 0, 1);
+          cr = lerp(cr, tr, blend);
+          cg = lerp(cg, tg, blend);
+          cb = lerp(cb, tb, blend);
+          ca = Math.max(ca, lilyA * (fl.type === "anther" ? 0.96 : 0.36 + 0.64 * fl.shade));
+          drawCh = fl.ch;
+        }
+
+        // Dư ảnh hạt vàng mờ quanh hoa ly sau chuyển cảnh
+        if (fl.type === "empty" && t > 6.1 && fl.rDist < 0.82 && fl.rDist > 0.26) {
+          const ghost = (1 - smooth(6.1, 10.6, t)) * 0.30;
+          if (ghost > 0.02 && fl.seed > 0.89 && Math.sin(t * 4.5 + c + r) > 0.1) {
+            drawCh = fl.seed > 0.94 ? ":" : ".";
+            cr = 232; cg = 192; cb = 112; ca = ghost * (1 - fl.rDist * 0.8);
+          }
+        }
+
+        if (drawCh && drawCh !== " " && ca > 0.025) {
+          if (confessed) ca *= lerp(1, 0.44, smooth(0, 0.55, clickT));
+          ctx.fillStyle = `rgba(${cr | 0}, ${cg | 0}, ${cb | 0}, ${ca.toFixed(3)})`;
+          ctx.fillText(drawCh, px, py);
+        }
+      }
+    }
+
+    // ---- Lớp 3: Tia lửa chuyển cảnh ----
+    for (let i = emberSparks.length - 1; i >= 0; i--) {
+      const sp = emberSparks[i];
+      sp.age += dt;
+      if (sp.age >= sp.life) { emberSparks.splice(i, 1); continue; }
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.vy += 42 * dt;
+      const a = 1 - sp.age / sp.life;
+      ctx.fillStyle = `rgba(${sp.col[0] | 0}, ${sp.col[1] | 0}, ${sp.col[2] | 0}, ${(a * 0.92).toFixed(3)})`;
+      ctx.fillText(sp.ch, sp.x, sp.y);
+    }
+
+    // ---- Lớp 4: Bloom phosphor dịu mắt ----
+    bCtx.clearRect(0, 0, bloomCanvas.width, bloomCanvas.height);
+    bCtx.drawImage(canvas, 0, 0, bloomCanvas.width, bloomCanvas.height);
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha = 0.36;
+    ctx.drawImage(bloomCanvas, 0, 0, VW, VH);
+    ctx.restore();
+
+    // ---- Lớp 5: Sóng xung kích hình trái tim (Hồng - Xanh dương - Vàng kem) ----
+    for (let i = heartShockwaves.length - 1; i >= 0; i--) {
+      const sw = heartShockwaves[i];
+      sw.age += dt;
+      const eff = sw.age - sw.delay;
+      if (eff < 0) continue;
+      if (eff >= sw.life) { heartShockwaves.splice(i, 1); continue; }
+      const p = eff / sw.life;
+      const scale = sw.maxScale * easeOutCubic(p);
+      const alpha = Math.pow(1 - p, 1.35) * 0.90;
+      const pts = 70;
+      ctx.font = `700 ${Math.round(13 + 12 * (1 - p))}px "Cascadia Mono", "Consolas", monospace`;
+      ctx.fillStyle = `rgba(${sw.col[0]}, ${sw.col[1]}, ${sw.col[2]}, ${alpha.toFixed(3)})`;
+      for (let k = 0; k < pts; k++) {
+        const th = (k / pts) * Math.PI * 2;
+        const hx = 16 * Math.pow(Math.sin(th), 3);
+        const hy = -(13 * Math.cos(th) - 5 * Math.cos(2 * th) - 2 * Math.cos(3 * th) - Math.cos(4 * th));
+        const sym = k % 5 === 0 ? "♪" : (k % 3 === 0 ? "♥" : (k % 2 === 0 ? "*" : "+"));
+        ctx.fillText(sym, sw.cx + hx * scale, sw.cy + hy * scale);
+      }
+    }
+
+    // ---- Lớp 6: Trái tim hồng + xanh dương + nốt nhạc bay tràn màn hình ----
+    for (let i = celebrationParticles.length - 1; i >= 0; i--) {
+      const p = celebrationParticles[i];
+      p.age += dt;
+      if (p.age >= p.life) { celebrationParticles.splice(i, 1); continue; }
+      p.vx *= Math.pow(p.drag, dt * 60);
+      p.vy = p.vy * Math.pow(p.drag, dt * 60) + p.g * dt;
+      p.x += (p.vx + Math.sin(p.age * 3.1 + p.swayPh) * 18) * dt;
+      p.y += p.vy * dt;
+      p.rot += p.vRot * dt;
+      const u = p.age / p.life;
+      const alpha = Math.min(1, u * 7) * Math.pow(1 - u, 1.15);
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = `rgba(${p.col[0]}, ${p.col[1]}, ${p.col[2]}, ${alpha.toFixed(3)})`;
+      if (p.kind === "ascii") {
+        ctx.font = `700 ${Math.round(p.size)}px "Cascadia Mono", "Consolas", monospace`;
+        const lh = p.size * 0.92;
+        const top = -(MINI_HEART_ART.length - 1) * lh * 0.5;
+        for (let lr = 0; lr < MINI_HEART_ART.length; lr++) {
+          ctx.fillText(MINI_HEART_ART[lr], 0, top + lr * lh);
+        }
+      } else {
+        ctx.shadowColor = `rgba(${p.col[0]}, ${p.col[1]}, ${p.col[2]}, ${(alpha * 0.65).toFixed(3)})`;
+        ctx.shadowBlur = p.kind === "note" ? 10 : 8;
+        ctx.font = `700 ${Math.round(p.size)}px "Segoe UI Symbol", "Apple Color Emoji", "Consolas", sans-serif`;
+        ctx.fillText(p.ch, 0, 0);
+      }
+      ctx.restore();
+    }
+
+    // ---- Lớp 7: Dòng nhắc "nhấp vào màn hình" ----
+    if (!confessed && t >= 7.6) {
+      const pAlpha = smooth(7.6, 8.6, t) * (0.62 + 0.38 * Math.sin(t * 3.4));
+      const py = Math.min(VH - 34, gridY + ROWS * cellH + 14);
+      ctx.font = `500 ${Math.max(13, Math.min(18, Math.round(VW * 0.036)))}px "Cascadia Mono", "SF Mono", "Consolas", monospace`;
+      ctx.fillStyle = `rgba(255, 228, 178, ${pAlpha.toFixed(3)})`;
+      ctx.fillText(PROMPT_TEXT, VW * 0.5, py);
+    }
+
+    // ---- Lớp 8: Dòng chữ viết tay mảnh "Chị thích em Khôiiii" + Chim bồ câu trắng ----
+    if (confessed) {
+      const veilA = smooth(0, 0.55, clickT) * 0.45;
+      const vg = ctx.createRadialGradient(VW * 0.5, VH * 0.52, 20, VW * 0.5, VH * 0.52, Math.max(VW, VH) * 0.54);
+      vg.addColorStop(0, `rgba(14, 10, 18, ${veilA.toFixed(3)})`);
+      vg.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, VW, VH);
+
+      // Tính cỡ chữ vừa khít cả điện thoại dọc lẫn máy tính ngang
+      const desiredSize = Math.max(46, Math.min(98, VW * 0.13));
+      ctx.font = `400 ${desiredSize}px ${SCRIPT_FONT_STACK}`;
+      const rawW = ctx.measureText(MESSAGE).width || desiredSize * 5.2;
+      const maxTextW = VW * 0.84;
+      const msgSize = rawW > maxTextW ? desiredSize * (maxTextW / rawW) : desiredSize;
+      ctx.font = `400 ${msgSize}px ${SCRIPT_FONT_STACK}`;
+
+      const fullW = ctx.measureText(MESSAGE).width;
+      const prefixW = ctx.measureText(MESSAGE_PREFIX).width;
+      const iAscent = ctx.measureText("i").actualBoundingBoxAscent || msgSize * 0.36;
+
+      const typedF = clamp(clickT / 0.98, 0, 1);
+      const count = Math.ceil(typedF * MESSAGE_CHARS.length);
+      const visibleText = MESSAGE_CHARS.slice(0, count).join("");
+
+      const msgX = VW * 0.5;
+      const baseY = VH * 0.58;
+      const beat = exploded ? (1 + 0.03 * Math.pow(Math.max(0, Math.sin(clickT * 4.0)), 6)) : easeOutBack(Math.min(1, clickT * 2.1));
+
+      if (count > typedCountPrev) {
+        typedCountPrev = count;
+        const curW = ctx.measureText(visibleText).width;
+        const tipX = msgX - fullW * 0.5 + curW;
+        for (let s = 0; s < 3; s++) {
+          textSparkles.push({
+            x: tipX + (Math.random() - 0.5) * 14,
+            y: baseY - msgSize * 0.25 + (Math.random() - 0.5) * 20,
+            vx: (Math.random() - 0.5) * 52,
+            vy: -(20 + Math.random() * 58),
+            age: 0,
+            life: 0.65 + Math.random() * 0.4
+          });
+        }
+      }
+
+      // Tính chính xác tọa độ đậu trên đầu chữ "Khôiiii"
+      const localPerchX = -fullW * 0.5 + prefixW + (fullW - prefixW) * 0.42;
+      const localPerchY = -iAscent + 1;
+      const doveScale = clamp(msgSize / 76, 0.44, 0.94);
+
+      ctx.save();
+      ctx.translate(msgX, baseY);
+      ctx.scale(beat, beat);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "alphabetic";
+
+      // Vẽ nét chữ mảnh sang trọng như mực bút máy hình số 3
+      ctx.shadowColor = "rgba(255, 214, 152, 0.72)";
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = "#fff9ef";
+      ctx.fillText(visibleText, 0, 0);
+      ctx.shadowColor = "rgba(176, 216, 255, 0.52)";
+      ctx.shadowBlur = 8;
+      ctx.fillText(visibleText, 0, 0);
+
+      // Chim bồ câu trắng bay từ góc phải vào và đậu lên chữ "Khôiiii"
+      if (clickT >= 0.78) {
+        const flyP = easeInOutCubic(clamp((clickT - 0.78) / 1.05, 0, 1));
+        const startX = localPerchX + VW * 0.34;
+        const startY = localPerchY - VH * 0.26;
+        const arcY = -Math.sin(flyP * Math.PI) * 34;
+
+        const dX = lerp(startX, localPerchX, flyP);
+        const dY = lerp(startY, localPerchY, flyP) + arcY;
+        const landing = flyP >= 1;
+        const wingFlap = landing
+          ? Math.sin(clickT * 2.6) * 0.06 + Math.sin(doveBounce * Math.PI) * 0.38
+          : Math.sin(clickT * 15.0) * 0.58;
+        const bodyPitch = landing
+          ? Math.sin(clickT * 2.0) * 0.03
+          : lerp(-0.22, 0.0, flyP);
+
+        if (!landing && Math.random() < 0.55) {
+          doveTrail.push({
+            x: msgX + dX * beat,
+            y: baseY + (dY - 22 * doveScale) * beat,
+            vx: 14 + Math.random() * 18,
+            vy: -10 + Math.random() * 20,
+            age: 0,
+            life: 0.75 + Math.random() * 0.45
+          });
+        }
+
+        drawWhiteDove(dX, dY, doveScale, wingFlap, bodyPitch, true);
+      }
+
+      if (exploded) {
+        ctx.shadowBlur = 10;
+        ctx.font = `500 ${Math.max(11, Math.min(15, Math.round(msgSize * 0.21)))}px "Cascadia Mono", "Consolas", monospace`;
+        const subA = smooth(1.4, 2.3, clickT) * (0.65 + 0.35 * Math.sin(clickT * 3.0));
+        ctx.fillStyle = `rgba(218, 232, 255, ${subA.toFixed(3)})`;
+        ctx.fillText("♥  chạm tiếp để thả tim & nốt nhạc  ♪", 0, msgSize * 0.72);
+      }
+      ctx.restore();
+
+      // Tia bụi vàng ở đầu ngòi bút & cánh chim bồ câu
+      ctx.font = `700 12px "Cascadia Mono", monospace`;
+      for (let i = textSparkles.length - 1; i >= 0; i--) {
+        const sp = textSparkles[i];
+        sp.age += dt;
+        if (sp.age >= sp.life) { textSparkles.splice(i, 1); continue; }
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        ctx.fillStyle = `rgba(255, 236, 188, ${(1 - sp.age / sp.life).toFixed(3)})`;
+        ctx.fillText("✦", sp.x, sp.y);
+      }
+      for (let i = doveTrail.length - 1; i >= 0; i--) {
+        const tr = doveTrail[i];
+        tr.age += dt;
+        if (tr.age >= tr.life) { doveTrail.splice(i, 1); continue; }
+        tr.x += tr.vx * dt;
+        tr.y += tr.vy * dt;
+        ctx.fillStyle = `rgba(240, 246, 255, ${((1 - tr.age / tr.life) * 0.8).toFixed(3)})`;
+        ctx.fillText("·", tr.x, tr.y);
+      }
+    }
+
+    ctx.restore();
+
+    if (flashAlpha > 0.005) {
+      flashAlpha = Math.max(0, flashAlpha - dt * 0.82);
+      ctx.fillStyle = `rgba(255, 224, 198, ${flashAlpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, VW, VH);
+    }
+  }
+
+  function loop(now) {
+    const dt = Math.min((now - lastNow) / 1000, 0.05);
+    lastNow = now;
+    renderFrame(dt);
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>S
